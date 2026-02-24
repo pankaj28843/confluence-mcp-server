@@ -1,19 +1,27 @@
 FROM python:3.13-slim-bookworm
 
+# Install uv from the official distroless image
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONHASHSEED=random \
-    PYTHONFAULTHANDLER=1 \
-    LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8 \
-    TZ=UTC \
-    CONTAINER=true \
     UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    UV_HTTP_TIMEOUT=300
+    UV_LINK_MODE=copy
 
-USER root
+WORKDIR /app
 
+# Dependency layer — only reruns when pyproject.toml or uv.lock change
+RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=bind,source=uv.lock,target=uv.lock \
+    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
+    uv sync --locked --no-install-project --no-dev
+
+# Copy source and install the project itself
+COPY . .
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev
+
+# Create non-root user and transfer ownership
 ARG USER_ID=1000
 ARG GROUP_ID=1000
 RUN set -eux; \
@@ -29,44 +37,18 @@ RUN set -eux; \
   else \
     useradd -u "${USER_ID}" -g "${GROUP_ID}" -m -d /home/mcp mcp; \
   fi; \
-  chown -R mcp:"${GROUP_ID}" /home/mcp
+  chown -R mcp:mcp /app
 
-RUN python3 -m pip install --no-cache-dir --upgrade pip && \
-  python3 -m pip install --no-cache-dir uv
-
-# Switch to user and set HOME explicitly
 USER mcp
-ENV HOME=/home/mcp
 
-# Create app dir AS mcp so it's writable without chown
-WORKDIR /home/mcp
-RUN mkdir -p app
-WORKDIR /home/mcp/app
+ENV PATH="/app/.venv/bin:$PATH" \
+    CONFLUENCE_MCP_TRANSPORT=http \
+    CONFLUENCE_MCP_HOST=0.0.0.0 \
+    CONFLUENCE_MCP_PORT=43043
 
-# Copy dependency metadata first for better build caching
-COPY --chown=mcp:mcp pyproject.toml README.md uv.lock ./
-
-# Install dependencies into the project virtual environment
-RUN uv sync --no-dev
-
-# Copy the rest of the source tree (owned by mcp)
-COPY --chown=mcp:mcp . .
-
-# Editable install so local modules are importable
-RUN uv pip install --no-deps -e .
-
-# Expose FastMCP HTTP transport port
 EXPOSE 43043
 
-# MCP server env
-ENV CONFLUENCE_MCP_TRANSPORT=http \
-  CONFLUENCE_MCP_HOST=0.0.0.0 \
-  CONFLUENCE_MCP_PORT=43043 \
-  MCP_PORT=43043
-
-# Health check
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
-  CMD .venv/bin/python -c "import socket; s=socket.socket(); s.settimeout(2); s.connect(('127.0.0.1', 43043)); s.close()" || exit 1
+  CMD python -c "import socket; s=socket.socket(); s.settimeout(2); s.connect(('127.0.0.1', 43043)); s.close()" || exit 1
 
-# Start the Confluence FastMCP server over HTTP transport
-CMD [".venv/bin/python", "-m", "confluence_search.fastmcp_app"]
+CMD ["python", "-m", "confluence_search.fastmcp_app"]
