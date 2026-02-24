@@ -1,0 +1,25 @@
+# VCS and tooling
+.git
+.gitignore
+.vscode
+.idea
+
+# Python caches
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+
+# Local environments / tooling outputs
+.venv
+.mypy_cache
+.ruff_cache
+.pytest_cache
+
+# User-specific files
+.env
+.DS_Store
+
+# Build artifacts
+dist
+build
